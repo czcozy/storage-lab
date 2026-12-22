@@ -1,0 +1,18 @@
+# Go
+/go/**/*.test
+/go/coverage.out
+/reference/go/**/*.test
+/reference/go/coverage.out
+
+# CMake / C++
+/build/
+/cpp/build/
+/cpp/cmake-build-*/
+/reference/cpp/build/
+/reference/cpp/build-*/
+/reference/cpp/cmake-build-*/
+
+# Editor / OS
+.clangd/cache/
+.cache/
+.DS_Store

@@ -1,0 +1,214 @@
+digraph EngineCallGraph {
+    graph [
+        rankdir=LR,
+        compound=true,
+        nodesep=0.25,
+        ranksep=0.55,
+        pad=0.25,
+        bgcolor="white",
+        fontname="sans-serif",
+        fontsize=18,
+        label="Storage engine function call graph (reference/go/engine)"
+    ]
+    node [
+        shape=box,
+        style="rounded,filled",
+        color="#666666",
+        fontname="sans-serif",
+        fontsize=10,
+        margin="0.10,0.06"
+    ]
+    edge [
+        color="#555555",
+        fontname="sans-serif",
+        fontsize=8,
+        arrowsize=0.65
+    ]
+
+    subgraph cluster_api {
+        label="api.go / public entry points"
+        style="rounded"
+        color="#4c78a8"
+        bgcolor="#f3f8ff"
+
+        PutDelete [label="DB.Put / DB.Delete", fillcolor="#dae8fc"]
+        Apply [label="DB.Apply", fillcolor="#dae8fc"]
+        Get [label="DB.Get / Snapshot.Get", fillcolor="#dae8fc"]
+        NewIter [label="DB.NewIterator /\nSnapshot.NewIterator", fillcolor="#dae8fc"]
+        Flush [label="DB.Flush", fillcolor="#dae8fc"]
+        Compact [label="DB.Compact", fillcolor="#dae8fc"]
+        Close [label="DB.Close", fillcolor="#dae8fc"]
+        Open [label="Open", fillcolor="#dae8fc"]
+    }
+
+    subgraph cluster_engine {
+        label="engine.go / orchestration"
+        style="rounded"
+        color="#4d7f4d"
+        bgcolor="#f5fbf5"
+
+        insertMem [label="insertMemLocked", fillcolor="#d5e8d4"]
+        getAt [label="getAtLocked", fillcolor="#d5e8d4"]
+        collect [label="collectVisibleLocked", fillcolor="#d5e8d4"]
+        flushLocked [label="flushLocked", fillcolor="#d5e8d4"]
+        cleanupOrphans [label="cleanupOrphansLocked", fillcolor="#d5e8d4"]
+        scanFileIDs [label="scanFileIDs", fillcolor="#d5e8d4"]
+    }
+
+    subgraph cluster_wal {
+        label="wal.go"
+        style="rounded"
+        color="#b7791f"
+        bgcolor="#fffaf0"
+
+        encodeWAL [label="encodeWALBatch", fillcolor="#fff2cc"]
+        appendWAL [label="appendWAL", fillcolor="#fff2cc"]
+        scanWAL [label="scanWAL", fillcolor="#fff2cc"]
+        decodeWAL [label="decodeWALPayload", fillcolor="#fff2cc"]
+        truncateWAL [label="truncateWALTail", fillcolor="#fff2cc"]
+        openNewWAL [label="openNewWAL", fillcolor="#fff2cc"]
+        listWALs [label="listWALFiles", fillcolor="#fff2cc"]
+        removeWALs [label="removeWALsExcept", fillcolor="#fff2cc"]
+    }
+
+    subgraph cluster_manifest {
+        label="manifest.go"
+        style="rounded"
+        color="#a33a3a"
+        bgcolor="#fff5f5"
+
+        writeManifest [label="writeManifest", fillcolor="#f8cecc"]
+        readManifest [label="readManifest", fillcolor="#f8cecc"]
+        encodeManifest [label="encodeManifest", fillcolor="#f8cecc"]
+        decodeManifest [label="decodeManifest", fillcolor="#f8cecc"]
+        cleanupManifests [label="cleanupOldManifests", fillcolor="#f8cecc"]
+    }
+
+    subgraph cluster_sstable {
+        label="sstable.go"
+        style="rounded"
+        color="#7e4a9c"
+        bgcolor="#fbf5ff"
+
+        writeSST [label="writeSSTable", fillcolor="#e1d5e7"]
+        openSST [label="openSSTable", fillcolor="#e1d5e7"]
+        tableGet [label="(*sstable).get", fillcolor="#e1d5e7"]
+        tableAll [label="(*sstable).allEntries", fillcolor="#e1d5e7"]
+        readBlock [label="(*sstable).readBlock", fillcolor="#e1d5e7"]
+        closeTable [label="(*sstable).close", fillcolor="#e1d5e7"]
+        sortRecords [label="sortRecords", fillcolor="#e1d5e7"]
+        encodeEntry [label="encodeSSTEntry", fillcolor="#e1d5e7"]
+        decodeEntries [label="decodeSSTEntries", fillcolor="#e1d5e7"]
+        encodeIndex [label="encodeSSTIndex", fillcolor="#e1d5e7"]
+        decodeIndex [label="decodeSSTIndex", fillcolor="#e1d5e7"]
+        buildBloom [label="buildBloom", fillcolor="#e1d5e7"]
+        bloomCheck [label="bloomMayContain", fillcolor="#e1d5e7"]
+    }
+
+    subgraph cluster_codec {
+        label="codec.go / shared I/O + encoding"
+        style="rounded"
+        color="#666666"
+        bgcolor="#f7f7f7"
+
+        appendU32 [label="appendU32", fillcolor="#eeeeee"]
+        appendU64 [label="appendU64", fillcolor="#eeeeee"]
+        checksum [label="checksum", fillcolor="#eeeeee"]
+        decoder [label="decoder.take/u8/u32/u64", fillcolor="#eeeeee"]
+        writeAll [label="writeAll", fillcolor="#eeeeee"]
+        readAtFull [label="readAtFull", fillcolor="#eeeeee"]
+        atomicWrite [label="atomicWrite", fillcolor="#eeeeee"]
+        syncDir [label="syncDir", fillcolor="#eeeeee"]
+    }
+
+    PutDelete -> Apply
+    Apply -> encodeWAL [label="write-ahead"]
+    Apply -> appendWAL
+    Apply -> insertMem
+    Apply -> flushLocked [style=dashed, label="memBytes >= limit"]
+
+    Get -> getAt
+    getAt -> tableGet
+    NewIter -> collect
+    collect -> tableAll
+
+    Flush -> flushLocked
+    Compact -> flushLocked
+    Compact -> tableAll
+    Compact -> sortRecords
+    Compact -> writeSST
+    Compact -> writeManifest
+    Compact -> cleanupManifests
+    Compact -> syncDir
+    Close -> flushLocked
+    Close -> closeTable
+
+    Open -> readManifest
+    Open -> writeManifest [style=dashed, label="empty DB"]
+    Open -> openSST
+    Open -> scanFileIDs
+    Open -> listWALs
+    Open -> scanWAL
+    Open -> insertMem [label="replay"]
+    Open -> cleanupOrphans
+    Open -> openNewWAL
+    cleanupOrphans -> cleanupManifests
+    cleanupOrphans -> syncDir [style=dashed]
+
+    flushLocked -> writeSST
+    flushLocked -> openNewWAL
+    flushLocked -> writeManifest
+    flushLocked -> removeWALs
+    flushLocked -> cleanupManifests
+
+    encodeWAL -> appendU32
+    encodeWAL -> appendU64
+    encodeWAL -> checksum
+    appendWAL -> writeAll
+
+    scanWAL -> readAtFull
+    scanWAL -> checksum
+    scanWAL -> decodeWAL
+    scanWAL -> truncateWAL
+    decodeWAL -> decoder
+    openNewWAL -> syncDir
+    removeWALs -> listWALs
+    removeWALs -> syncDir
+
+    writeManifest -> encodeManifest
+    writeManifest -> atomicWrite
+    encodeManifest -> appendU32
+    encodeManifest -> appendU64
+    encodeManifest -> checksum
+    readManifest -> decodeManifest
+    decodeManifest -> decoder
+    decodeManifest -> checksum
+    cleanupManifests -> syncDir
+
+    writeSST -> sortRecords
+    writeSST -> encodeEntry
+    writeSST -> checksum
+    writeSST -> buildBloom
+    writeSST -> encodeIndex
+    writeSST -> atomicWrite
+    writeSST -> openSST
+    encodeEntry -> appendU32
+    encodeEntry -> appendU64
+    encodeIndex -> appendU32
+    encodeIndex -> appendU64
+    openSST -> readAtFull
+    openSST -> decodeIndex
+    decodeIndex -> decoder
+
+    tableGet -> bloomCheck
+    tableGet -> readBlock
+    tableGet -> decodeEntries
+    tableAll -> readBlock
+    tableAll -> decodeEntries
+    readBlock -> readAtFull
+    readBlock -> checksum
+    decodeEntries -> decoder
+
+    atomicWrite -> writeAll
+    atomicWrite -> syncDir
+}

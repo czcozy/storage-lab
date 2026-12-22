@@ -1,0 +1,169 @@
+// Call hierarchy below was checked against reference/go with:
+//   gopls v0.25.0 call_hierarchy <file>:<line>:<column>
+// Representative gopls positions from this revision:
+//   engine.go: Open 16:6, Apply 211:15, Get 265:15, getAtLocked 284:15,
+//               collectVisibleLocked 383:15, flushLocked 428:15, Compact 491:15
+//   wal.go:     encodeWALBatch 24:6, appendWAL 111:6, scanWAL 128:6
+//   sstable.go: writeSSTable 217:6
+//   manifest.go: writeManifest 122:6, readManifest 130:6
+//
+// Render:
+//   dot -Tsvg docs/diagrams/engine-data-path.dot \
+//       -o docs/diagrams/engine-data-path.svg
+
+digraph EngineDataPath {
+    graph [
+        rankdir=LR,
+        newrank=true,
+        compound=true,
+        overlap=false,
+        splines=spline,
+        nodesep=0.28,
+        ranksep=0.42,
+        pad=0.30,
+        bgcolor="#fbfcfe",
+        fontname="DejaVu Sans",
+        fontsize=16,
+        labelloc=t,
+        label="Storage Lab — Go engine data paths\nCall hierarchy checked with gopls v0.25.0 · SVG rendered by Graphviz dot 14.1.2"
+    ]
+    node [
+        shape=box,
+        style="rounded,filled",
+        fillcolor="#f5f7fa",
+        color="#667085",
+        fontname="DejaVu Sans",
+        fontsize=10,
+        margin="0.12,0.07"
+    ]
+    edge [
+        color="#5b6472",
+        fontname="DejaVu Sans",
+        fontsize=9,
+        arrowsize=0.65
+    ]
+
+    // Same-rank clusters are stacked bottom-up by DOT, so declarations are
+    // ordered compact -> read -> open -> write to display 1, 2, 3, 4.
+    subgraph cluster_compact {
+        label="4  COMPACT"
+        style="rounded"
+        color="#9333ea"
+        bgcolor="#faf5ff"
+
+        c_compact [label="DB.Compact", fillcolor="#dbeafe"]
+        c_flush   [label="flushLocked"]
+        c_all     [label="(*sstable).allEntries\nfrom every current table"]
+        c_sort    [label="sortRecords"]
+        c_snap    [shape=diamond, label="active snapshot?", fillcolor="#fef3c7"]
+        c_keep    [label="keep all versions"]
+        c_drop    [label="latest only\ndrop tombstone"]
+        c_write   [label="writeSSTable\nnew L1"]
+        c_manifest[shape=note, label="writeManifest\n→ CURRENT atomic commit", fillcolor="#fee2e2"]
+        c_remove  [label="delete old SSTs\nand old manifests"]
+
+        c_compact -> c_flush [color="#9333ea"]
+        c_compact -> c_all [color="#9333ea"]
+        c_all -> c_sort [color="#9333ea"]
+        c_sort -> c_snap [color="#9333ea"]
+        c_snap -> c_keep [label="yes", color="#9333ea"]
+        c_snap -> c_drop [label="no", color="#9333ea"]
+        c_keep -> c_write [color="#9333ea"]
+        c_drop -> c_write [color="#9333ea"]
+        c_write -> c_manifest [color="#9333ea"]
+        c_manifest -> c_remove [color="#9333ea"]
+    }
+
+    subgraph cluster_read {
+        label="3  READ / SNAPSHOT / ITERATOR"
+        style="rounded"
+        color="#15803d"
+        bgcolor="#f0fdf4"
+
+        r_get    [label="DB.Get / Snapshot.Get", fillcolor="#dbeafe"]
+        r_getat  [label="getAtLocked\nreadSeq"]
+        r_mem    [label="scan MemTable\nseq <= readSeq", fillcolor="#d1fae5"]
+        r_sget   [label="(*sstable).get\nmin/max key → bloom → sparse index"]
+        r_block  [label="(*sstable).readBlock\nverify CRC"]
+        r_decode [label="decodeSSTEntries"]
+        r_choose [label="choose max seq\nhide tombstone", fillcolor="#dcfce7"]
+        r_result [shape=oval, label="Get result", fillcolor="#dcfce7"]
+        r_iter   [label="DB.NewIterator /\nSnapshot.NewIterator", fillcolor="#dbeafe"]
+        r_collect[label="collectVisibleLocked"]
+        r_all    [label="(*sstable).allEntries", fillcolor="#ede9fe"]
+
+        r_get -> r_getat [color="#15803d"]
+        r_getat -> r_mem [color="#15803d"]
+        r_getat -> r_sget [color="#15803d"]
+        r_sget -> r_block [style=dashed, label="likely present", color="#15803d"]
+        r_block -> r_decode [color="#15803d"]
+        r_decode -> r_choose [color="#15803d"]
+        r_mem -> r_choose [style=dashed, color="#15803d"]
+        r_choose -> r_result [color="#15803d"]
+        r_iter -> r_collect [color="#15803d"]
+        r_collect -> r_all [color="#15803d"]
+        r_all -> r_collect [style=dashed, label="merge + sort", color="#15803d"]
+    }
+
+    subgraph cluster_open {
+        label="2  OPEN → RECOVERY"
+        style="rounded"
+        color="#2563eb"
+        bgcolor="#eff6ff"
+
+        o_open   [label="Open", fillcolor="#dbeafe"]
+        o_read   [label="readManifest"]
+        o_cur    [shape=note, label="CURRENT\n→ manifest-*.bin", fillcolor="#fee2e2"]
+        o_meta   [label="openSSTable\nfooter + index + bloom", fillcolor="#ede9fe"]
+        o_scan   [label="scanWAL\nverify frame + truncate bad tail"]
+        o_insert [label="insertMemLocked"]
+        o_mem    [label="MemTable\nseq > persistedSeq", fillcolor="#d1fae5"]
+        o_clean  [label="cleanupOrphansLocked"]
+        o_new    [label="openNewWAL"]
+        o_wal    [shape=cylinder, label="fresh wal-*.wal", fillcolor="#fff2cc"]
+
+        o_open -> o_read [color="#2563eb"]
+        o_read -> o_cur [color="#2563eb"]
+        o_open -> o_meta [color="#2563eb"]
+        o_open -> o_scan [color="#2563eb"]
+        o_scan -> o_insert [color="#2563eb"]
+        o_insert -> o_mem [color="#2563eb"]
+        o_open -> o_clean [color="#2563eb"]
+        o_open -> o_new [color="#2563eb"]
+        o_new -> o_wal [color="#2563eb"]
+    }
+
+    subgraph cluster_write {
+        label="1  WRITE → WAL → MEMTABLE → FLUSH"
+        style="rounded"
+        color="#d97706"
+        bgcolor="#fff8eb"
+
+        w_apply  [label="DB.Apply\n(Put / Delete)", fillcolor="#dbeafe"]
+        w_encode [label="encodeWALBatch"]
+        w_append [label="appendWAL"]
+        w_wal    [shape=cylinder, label="wal-%016d.wal\nframed write batch", fillcolor="#fff2cc"]
+        w_insert [label="insertMemLocked"]
+        w_mem    [label="MemTable\ndb.mem[key] []versionedRecord", fillcolor="#d1fae5"]
+        w_flush  [label="flushLocked\nthreshold or explicit"]
+        w_sst    [label="writeSSTable"]
+        w_sstf   [shape=cylinder, label="sst-%016d.sst\ndata + bloom + index + footer", fillcolor="#ede9fe"]
+        w_mf     [label="writeManifest"]
+        w_cur    [shape=note, label="Manifest + CURRENT\natomic publish", fillcolor="#fee2e2"]
+
+        w_apply -> w_encode [color="#b45309"]
+        w_encode -> w_append [color="#b45309"]
+        w_append -> w_wal [color="#b45309"]
+        w_apply -> w_insert [style=dashed, label="after WAL write succeeds", color="#b45309"]
+        w_insert -> w_mem [color="#b45309"]
+        w_mem -> w_flush [color="#b45309", label="size limit"]
+        w_flush -> w_sst [color="#7c3aed"]
+        w_sst -> w_sstf [color="#7c3aed"]
+        w_flush -> w_mf [color="#7c3aed"]
+        w_sstf -> w_mf [style=dashed, label="table meta", color="#7c3aed"]
+        w_mf -> w_cur [color="#7c3aed"]
+    }
+
+    // Keep the four operation paths in the same left column.
+    { rank=same; c_compact; r_iter; r_get; o_open; w_apply; }
+}
